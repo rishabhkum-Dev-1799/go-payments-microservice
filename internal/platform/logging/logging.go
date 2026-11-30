@@ -19,14 +19,14 @@ func New(w io.Writer, o Options) *slog.Logger {
 		h = slog.NewJSONHandler(w, opts)
 	} else {
 		// short time attribute changes
-		opts.ReplaceAttr = shorTime
+		opts.ReplaceAttr = shortTime
 		h = slog.NewTextHandler(w, opts)
 	}
-	return slog.New(h).With(slog.String("service", o.Service), slog.String("version", o.Version))
+	return slog.New(ContextHandler{h}).With(slog.String("service", o.Service), slog.String("version", o.Version))
 }
 
 // short time is the function which will return the time of the day in short hand format
-func shorTime(groups []string, a slog.Attr) slog.Attr {
+func shortTime(groups []string, a slog.Attr) slog.Attr {
 	//  it checks the if the attribute key is time and len of the group is zero it converts the value to the formatted time ...r
 	if a.Key == slog.TimeKey && len(groups) == 0 {
 		a.Value = slog.StringValue(a.Value.Time().Format("14:04:05.000"))
