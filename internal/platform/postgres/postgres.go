@@ -8,14 +8,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("dsn parsing failed %w", err)
 	}
 	// Adding the min Connections and max Connections for the database ...r
-	cfg.MinConns = 2
-	cfg.MaxConns = 10
+	cfg.MinConns = min(2, maxConns)
+	cfg.MaxConns = maxConns
 	// Other  config things which are required related to timeouts  ...r
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 15 * time.Minute

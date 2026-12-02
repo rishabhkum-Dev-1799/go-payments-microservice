@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,35 +11,42 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joho/godotenv"
+	"github.com/rishabhkum-Dev-1799/go-payments/internal/platform/config"
+	"github.com/rishabhkum-Dev-1799/go-payments/internal/platform/httpx"
+	"github.com/rishabhkum-Dev-1799/go-payments/internal/platform/logging"
 	"github.com/rishabhkum-Dev-1799/go-payments/internal/platform/postgres"
 )
 
+var version = "dev"
+
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	err := godotenv.Load()
+	// loading the config from the build in load config function ..r
+	cfg, err := loadConfig(config.New(os.LookupEnv))
 	if err != nil {
-		logger.Error("Error loading .env file")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "wallet:", err)
+		os.Exit(2)
 	}
-	dsn := os.Getenv("WALLET_DATABASE_URL")
-	if dsn == "" {
-		logger.Error("Unable to start the wallet service as WALLET_DATABASE_URL was not found in the env file")
-		os.Exit(1)
-	}
-	pool, err := postgres.NewPool(context.Background(), dsn)
+	// Creating the new logger instance ...r
+	logger := logging.New(os.Stdout, logging.Options{
+		Service: "wallet",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+	// Setting the default logger ...r
+	slog.SetDefault(logger)
+	// Creating the instance of  the new Postgres pool ...r
+	pool, err := postgres.NewPool(context.Background(), cfg.DatabaseURL, int32(cfg.DBMaxConns))
 	if err != nil {
-		logger.Error("connection to postgres failed", "err", err)
+		logger.Error("connect to postgres %w", err)
 		os.Exit(1)
 	}
-	logger.Info("connection to wallet db is successfully", "max Connections", pool.Config().MaxConns)
+	logger.Info("Connected with postgres with Max connections %d", pool.Config().MaxConns)
 	// Intializing the mux http handler
 	mux := http.NewServeMux()
 	// Using the http server mux as the handler function ...r
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("heath check", "remote", r.RemoteAddr)
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"Ok"}` + "\n"))
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -46,17 +54,17 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		if err := pool.Ping(ctx); err != nil {
 			logger.Error("initialize:unable to ping the database", "err", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 		}
-		w.Write([]byte(`{"status":"ready"}` + "\n"))
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
 	// Now creating the server for the server handler ...r
 	srv := &http.Server{
 		Addr:              ":8081",
-		Handler:           mux,
+		Handler:           httpx.Chain(mux, httpx.RequstID, httpx.AccessLog(logger), httpx.Recover(logger)),
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 	// Now here writing the code for the graceful shutdown for the application and handling ...r
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
