@@ -11,11 +11,11 @@ import (
 
 // Env read typed values from the environment variables and also captures the problem, it doesnt stop at the first problem it captures all the problems and return all problems combined
 type Env struct {
-	lookup   func(key string) (string, error)
+	lookup   func(key string) (string, bool)
 	problems []string
 }
 
-func New(lookup func(key string) (string, error)) *Env {
+func New(lookup func(key string) (string, bool)) *Env {
 	return &Env{lookup: lookup}
 }
 
